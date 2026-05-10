@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A Google Auth user who can join or host meetings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "avatar": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "suspended", "banned"] },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["uid", "name", "email", "status", "createdAt", "updatedAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "A video conferencing room.",
+      "type": "object",
+      "properties": {
+        "hostId": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "ended"] },
+        "isLocked": { "type": "boolean" },
+        "createdAt": { "type": "number" },
+        "endedAt": { "type": "number", "nullable": true }
+      },
+      "required": ["hostId", "status", "isLocked", "createdAt"]
+    },
+    "RoomParticipant": {
+      "title": "Room Participant",
+      "description": "A user's presence/status in a room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "status": { "type": "string", "enum": ["waiting", "approved", "rejected", "joined", "removed", "left"] },
+        "isMuted": { "type": "boolean" },
+        "isCameraOff": { "type": "boolean" },
+        "handRaised": { "type": "boolean" },
+        "joinedAt": { "type": "number" }
+      },
+      "required": ["userId", "status", "joinedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A chat message within a room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["roomId", "senderId", "text", "createdAt"]
+    },
+    "SystemSetting": {
+      "title": "System Setting",
+      "description": "Global application settings (e.g., admin password hash).",
+      "type": "object",
+      "properties": {
+        "passwordHash": { "type": "string" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Global users"
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "System rooms"
+    },
+    "/rooms/{roomId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/RoomParticipant" },
+      "description": "Participants list for the room. participantId === userId."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages for a specific room"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSetting" },
+      "description": "Global settings like admin password overrides"
+    }
+  }
+}

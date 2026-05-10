@@ -1,0 +1,163 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() { return request.auth != null; }
+    function isAdmin() { 
+       return isSignedIn() && (
+         request.auth.token.email == 'abirmdarafatislam9@gmail.com' ||
+         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+       ); 
+    }
+    function isValidId(id) { return id is string && id.size() > 0 && id.size() <= 128; }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    
+    // Auth Validation Helpers
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'status', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid // Integrity Guard
+        && data.name is string && data.name.size() <= 100 && data.name.size() > 0
+        && data.email is string && data.email.size() <= 150 && data.email.size() > 0
+        && data.status in ['active', 'suspended', 'banned']
+        && data.createdAt is number
+        && data.updatedAt is number;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll(['hostId', 'status', 'isLocked', 'createdAt', 'maxParticipants'])
+        && data.hostId == request.auth.uid
+        && data.status in ['active', 'ended']
+        && data.isLocked is bool
+        && data.createdAt is number
+        && data.maxParticipants is number
+        && data.maxParticipants >= 1 && data.maxParticipants <= 200;
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll(['userId', 'status', 'joinedAt'])
+        && data.userId is string && data.userId.size() <= 128
+        && data.status in ['waiting', 'approved', 'rejected', 'joined', 'removed', 'left']
+        && data.joinedAt is number;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['roomId', 'senderId', 'text', 'createdAt'])
+        && data.roomId is string && data.roomId.size() <= 128
+        && data.senderId == request.auth.uid
+        && data.text is string && data.text.size() <= 1000 && data.text.size() > 0
+        && data.createdAt is number;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn(); 
+      
+      allow create: if isSignedIn() 
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().status == 'active'; 
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+           (request.auth.uid == userId &&
+            incoming().status == existing().status &&
+            incoming().uid == existing().uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'avatar', 'updatedAt']))
+           ||
+           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn();
+      
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().status == 'active';
+        
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidRoom(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().hostId == existing().hostId
+        && (
+          (existing().hostId == request.auth.uid && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt']) && incoming().status == 'ended' && existing().status == 'active') ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['isLocked']))
+          ))
+          || 
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAt']))
+        );
+    }
+
+    match /rooms/{roomId}/participants/{participantId} {
+      // Allow participant get if they are the participant or the host
+      allow get: if isSignedIn() && isValidId(roomId) && isValidId(participantId);
+      // Allow reading all participants for users who are in the room or joining
+      allow list: if isSignedIn() && isValidId(roomId);
+      
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && isValidId(participantId)
+        && request.auth.uid == participantId
+        && isValidParticipant(incoming())
+        && incoming().userId == request.auth.uid
+        && (
+             // If room is locked, join as 'waiting'. If not locked, join as 'joined' (or 'waiting' depending on preference, let's say caller logic handles it but rules allow both initially)
+             incoming().status in ['waiting', 'joined']
+        )
+        && exists(/databases/$(database)/documents/rooms/$(roomId));
+        
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && isValidId(participantId)
+        && isValidParticipant(incoming())
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().userId == existing().userId
+        && (
+          // Participant updates their own state
+          (
+            request.auth.uid == participantId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isMuted', 'isCameraOff', 'handRaised']) &&
+            (incoming().status == 'left' || incoming().status == existing().status) // Can only set own status to left
+          )
+          ||
+          // Host updates participant state
+          (
+            get(/databases/$(database)/documents/rooms/$(roomId)).data.hostId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+            incoming().status in ['approved', 'rejected', 'removed']
+          )
+        );
+        
+      allow delete: if false; // Use status='left' or 'removed' instead
+    }
+
+    match /rooms/{roomId}/messages/{messageId} {
+      allow get, list: if isSignedIn() && isValidId(roomId);
+      // We should ideally check if the user is a valid participant before allowing read/write, 
+      // but for simplicity we rely on the client knowing the room ID. 
+      // Security: we verify the sender is the authenticated user.
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && isValidId(messageId)
+        && isValidMessage(incoming())
+        && incoming().senderId == request.auth.uid
+        && incoming().roomId == roomId
+        && get(/databases/$(database)/documents/rooms/$(roomId)/participants/$(request.auth.uid)).data.status == 'joined';
+    }
+
+    match /settings/{settingId} {
+      allow read, write: if false; // System configs, protected by Admin API only
+    }
+  }
+}

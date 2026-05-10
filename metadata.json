@@ -1,0 +1,6 @@
+{
+  "name": "GIG TALK",
+  "description": "A video conferencing application with real-time video, audio, and chat.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": []
+}
